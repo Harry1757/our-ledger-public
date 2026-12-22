@@ -68,9 +68,16 @@ final class FlowTests: XCTestCase {
         _ = try await call("/entries", body: ["amount": 7300, "note": "상대만의 비공개 기록", "scope": "personal", "day": month + "-02"], token: token)
         _ = try await call("/settings", body: ["budget": 100000], token: token, method: "PATCH")
         app.terminate(); app.launch()
+        let shared = app.buttons["ledgerScope-shared"]
+        XCTAssertTrue(shared.waitForExistence(timeout: 15))
+        if !shared.isSelected { shared.tap() }
+        XCTAssertTrue(shared.isSelected)
         XCTAssertTrue(reveal(app.buttons["settlementDetails"], in: app))
         app.buttons["settlementDetails"].tap()
-        XCTAssertTrue(reveal(app.staticTexts["50,000원"], in: app), "30만/20만 공용 결제는 5만원 정산이어야 함")
+        let amount = app.staticTexts["settlementAmount"]
+        XCTAssertTrue(reveal(amount, in: app))
+        XCTAssertEqual(amount.label, "50,000원", "30만/20만 공용 결제는 5만원 정산이어야 함")
+        XCTAssertEqual(app.buttons["copySettlementAmount"].label, "금액 50,000원 복사")
         XCTAssertTrue(reveal(app.buttons["completeSettlement"], in: app))
         let settlement = XCTAttachment(screenshot: app.screenshot())
         settlement.name = "settlement-basis"; settlement.lifetime = .keepAlways; add(settlement)

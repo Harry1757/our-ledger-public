@@ -424,9 +424,9 @@ class LedgerTests(unittest.TestCase):
     def test_classification_effective_categories_are_detached_and_idempotent(self):
         before = copy.deepcopy(self.s)
         effective = L.effective_categories(self.s)
-        self.assertEqual([c['id'] for c in effective[:-1]], [c['id'] for c in before['categories']])
-        self.assertEqual([c['name'] for c in effective[:-1]], [c['name'] for c in before['categories']])
-        self.assertEqual(effective[-1]['name'], '의료')
+        self.assertEqual([c['id'] for c in effective[:-2]], [c['id'] for c in before['categories']])
+        self.assertEqual([c['name'] for c in effective[:-2]], [c['name'] for c in before['categories']])
+        self.assertEqual([c['name'] for c in effective[-2:]], ['의료', '이자'])
         self.assertEqual(effective, L.effective_categories({**self.s, 'categories': effective}))
         self.assertEqual(self.s, before)
         for category in effective:

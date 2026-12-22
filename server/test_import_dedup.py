@@ -28,6 +28,35 @@ class NotificationDedupTests(unittest.TestCase):
         self.assertEqual(len(L.snapshot(self.state, self.me, '2026-11')['inbox']), 1)
         self.assertEqual(len(self.state['entries']), 0)
 
+    def test_same_minute_different_merchants_are_independently_reviewable(self):
+        for source in ('app', 'sms'):
+            with self.subTest(second_source=source):
+                state = L.new_household('합성 중복 검사', '다온', 'separate')
+                me = state['members'][0]['id']
+                def send(shop, channel, event):
+                    return L.import_message(state, me, dict(
+                        text=f'카드 1234 승인 8,400원\n가맹점: {shop}\n12/21 12:00',
+                        source=channel, eventID=event))
+                first = send('꽃집', 'app', 'first')
+                second = send('서점', source, 'second')
+                self.assertNotEqual(first['id'], second['id'])
+                self.assertEqual(send('서점', source, 'second')['id'], second['id'])
+                self.assertEqual(send('서점', 'sms', 'retry')['id'], second['id'])
+                inbox = L.snapshot(state, me, '2026-12')['inbox']
+                self.assertCountEqual([i['merchant'] for i in inbox], ['꽃집', '서점'])
+                book = next(i for i in inbox if i['id'] == second['id'])
+                self.assertEqual([c['merchant'] for c in book['candidateDetails']], ['꽃집'])
+                self.assertEqual(state['entries'], [])
+                for item in inbox:
+                    L.add_entry(state, me, dict(amount=8400, day='2026-12-21', scope='personal',
+                                               note=item['merchant'], importID=item['id']))
+                self.assertEqual(len(state['entries']), 2)
+
+    def test_different_merchants_without_card_or_time_survive_short_receipt_window(self):
+        first = self.notice('first', at='', merchant='꽃집')
+        second = self.notice('second', source='sms', at='', merchant='서점')
+        self.assertNotEqual(first['id'], second['id'])
+
     def test_later_duplicate_cannot_be_recorded_twice(self):
         first = self.notice('first')
         body = dict(amount=8400, note='장보기', scope='shared', kind='expense', funding='personal', day='2026-11-05', importID=first['id'])
@@ -41,7 +70,7 @@ class NotificationDedupTests(unittest.TestCase):
     def test_no_time_auto_notifications_use_short_receipt_window(self):
         first = self.notice('first', at='')
         with patch('ledger.now', return_value='2026-11-05T12:00:17+09:00'):
-            second = self.notice('second', source='sms', at='', merchant='다른 알림 문구')
+            second = self.notice('second', source='sms', at='', merchant='합성 상점', extra='잔액 90,000원')
         self.assertEqual(first['id'], second['id'])
         with patch('ledger.now', return_value='2026-11-05T12:00:35+09:00'):
             third = self.notice('third', at='')
@@ -91,10 +120,20 @@ class ConcurrentNotificationDedupTests(unittest.TestCase):
     create=delivery.ImportDeliveryHTTPTests.create
     pair=delivery.ImportDeliveryHTTPTests.pair
 
+    def test_simultaneous_payments_at_different_stores_are_not_lost(self):
+        for source in ('app', 'sms'):
+            with self.subTest(second_source=source):
+                replies, view, saved = self.pair(
+                    dict(text='카드 1234 승인 8,400원\n가맹점: 꽃집\n2026/10/26 12:00', source='app', eventID='first'),
+                    dict(text='카드 1234 승인 8,400원\n가맹점: 서점\n2026/10/26 12:00', source=source, eventID='second'))
+                self.assertEqual(len({r['id'] for _, r in replies}), 2)
+                self.assertCountEqual([i['merchant'] for i in view['inbox']], ['꽃집', '서점'])
+                self.assertEqual(saved['entries'], [])
+
     def test_http_concurrent_sources_return_one_canonical_id(self):
         replies,view,saved=self.pair(
-            dict(text='카드 승인 8,400원\n가맹점: 합성 카드상점\n2026/10/26 12:00',source='app',eventID='app'),
-            dict(text='승인 8,400원\n가맹점: 합성 문자상점\n2026/10/26 12:00',source='sms',eventID='sms'))
+            dict(text='카드 승인 8,400원\n가맹점: 합성상점\n2026/10/26 12:00',source='app',eventID='app'),
+            dict(text='승인 8,400원\n가맹점: 합성 상점\n2026/10/26 12:00',source='sms',eventID='sms'))
         self.assertEqual(len({r['id'] for _,r in replies}),1)
         self.assertEqual(len(view['inbox']),1)
         self.assertEqual(len(saved['imports']),1)
@@ -103,7 +142,7 @@ class ConcurrentNotificationDedupTests(unittest.TestCase):
 
     def test_firestore_conflict_retries_merge_one_notification(self):
         backend=delivery.LocalFirestoreDouble();store=backend.store()
-        payloads=[dict(text=f'카드 승인 8,400원\n가맹점: 합성 {source}상점\n2026/10/26 12:00',source=source,eventID=source) for source in ('app','sms')]
+        payloads=[dict(text=f'{source} 카드 승인 8,400원\n가맹점: 합성상점\n2026/10/26 12:00',source=source,eventID=source) for source in ('app','sms')]
         with ThreadPoolExecutor(max_workers=2) as workers:
             results=list(workers.map(lambda p:store.run(backend.token,lambda s,a:L.import_message(s,a,p)),payloads))
         saved=F._decode(backend.data)

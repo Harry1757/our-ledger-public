@@ -1,6 +1,34 @@
 # 공개본 검증 기록
 
-2026-11-06 · 운영 계정과 별도의 로컬 데이터·새 iOS 시뮬레이터로 검사했습니다.
+## 2026-12-22 공개본 재검증
+
+새 작업 사본에서 합성 자료만 사용했습니다. 운영 서버와 TestFlight에는 배포하지 않았습니다.
+
+| 검사 | 결과 |
+| --- | --- |
+| 서버 전체 | 278개 중 247개 통과, 실제 클라우드가 필요한 31개 제외 |
+| 결제 알림 | 같은 카드로 같은 분에 꽃집·서점에서 각각 8,400원을 결제한 경우 앱 두 건과 앱·문자 조합 모두 두 건 유지. 동일 거래 재전송은 한 건 유지 |
+| 두 회원의 대출 상환 | 원금 100만 원에서 10만 원 상환 후 잔액 90만 원. 공용 이자 1만 원만 지출에 반영하고 정산액은 5천 원. 동일 요청 재시도 후에도 같은 결과 |
+| iOS 27 시뮬레이터 | 초대 참여, 공용 탭 확인, 30만 원·20만 원 결제 후 정산액과 복사 버튼의 5만 원 표시 확인, 설정 저장, 3,200원 알림 두 건 비교 및 직접 병합까지 1개 시나리오 통과 |
+| PC 웹 | 단위 검사 26개 통과, 빌드 성공 |
+
+[로컬 실행 안내](LOCAL_DEVELOPMENT.md)에 따라 서버와 시뮬레이터를 준비합니다. 저장소 최상위에서 다음 명령을 실행합니다. 두 번째 명령의 기기 ID는 새 시뮬레이터의 ID로 바꿉니다.
+
+```sh
+python3 -m unittest discover -s server -v
+xcodebuild test -project OurLedger.xcodeproj -scheme OurLedger \
+  -destination 'platform=iOS Simulator,id=YOUR_TEST_SIMULATOR_ID' \
+  -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \
+  -only-testing:OurLedgerUITests/FlowTests/testACoupleInviteSettlementAndDuplicateComparison
+```
+
+시뮬레이터 검사는 새 가계부에 초대받는 과정부터 시작합니다. 이미 가입한 기기에서는 이 검사를 건너뜁니다. 정산 금액 본문은 `settlementAmount`, 복사 버튼은 `copySettlementAmount`로 구분합니다. 실기기 및 실제 금융 알림은 검사하지 않았습니다.
+
+---
+
+## 2026-11-06 최초 공개 시점의 검증
+
+운영 계정과 별도의 로컬 데이터·새 iOS 시뮬레이터로 검사했습니다.
 
 ## 비밀값·공개 파일
 

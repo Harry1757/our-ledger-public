@@ -10,6 +10,7 @@ import sqlite3
 import time
 from urllib.parse import parse_qs, urlsplit
 import ledger as L
+import debts as D
 from auth import Unauthorized, WEB_SESSION_SECONDS, digest
 from firestore_store import DEVICE_LINK_ERROR, DEVICE_LINK_SECONDS, device_code_hash, new_device_code
 
@@ -221,6 +222,17 @@ def make_server(host, port, store, setup_code='', review_setup_code='', review_s
                     if self.command == 'GET' and path == '/state':
                         month = parse_qs(route.query).get('month', [L.now()[:7]])[0]
                         return L.snapshot(state, actor, month)
+                    parts = path.strip('/').split('/')
+                    if parts[0] == 'debts':
+                        if self.command == 'POST' and len(parts) == 1:
+                            return D.add_debt(state, actor, payload)
+                        if len(parts) == 2:
+                            if self.command == 'PATCH': return D.update_debt(state, actor, parts[1], payload)
+                            if self.command == 'DELETE': return D.delete_debt(state, actor, parts[1], payload)
+                        if self.command == 'POST' and len(parts) == 3 and parts[2] == 'events':
+                            return D.add_event(state, actor, parts[1], payload)
+                        if self.command == 'POST' and len(parts) == 5 and parts[2] == 'events' and parts[4] == 'void':
+                            return D.void_event(state, actor, parts[1], parts[3], payload)
                     if self.command == 'POST':
                         if path == '/recurring':
                             return L.add_recurring(state, actor, payload)

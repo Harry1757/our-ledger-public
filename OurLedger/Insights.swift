@@ -374,6 +374,7 @@ struct SettlementView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(settlementDirection(from, to, me: view.me, amount: amount, view: view)).font(.headline)
             Text(won(amount)).font(.largeTitle.bold()).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(memberID.map { "settlementAmount-" + $0 } ?? "settlementAmount")
             if amount > 0 {
                 Text(view.memberName(from) + " → " + view.memberName(to)).font(.subheadline).foregroundStyle(LedgerTheme.muted)
                 SettlementCopyView(amount: amount, month: store.month,

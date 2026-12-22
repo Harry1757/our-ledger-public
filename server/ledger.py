@@ -6,6 +6,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 import re
 import uuid
+import debts as D
 
 KST = timezone(timedelta(hours=9))
 
@@ -78,10 +79,11 @@ def effective_categories(state):
                   '생활용품': ('다이소',), '교통': ('지하철', '버스', '기차'),
                   '카페': ('이디야', '빽다방', '투썸'), '의료': ('약국', '감기약', '비염약')}
     categories = list(state['categories'])
-    if not any(normal(c['name']) == '의료' for c in categories):
-        # A stable virtual category supports old households without a write-on-read migration.
-        categories.append(dict(id=str(uuid.uuid5(uuid.NAMESPACE_URL, 'ourledger:' + state['id'] + ':medical')),
-                               name='의료', keywords=[]))
+    for name, key in [('의료', 'medical'), ('이자', 'interest')]:
+        if not any(normal(c['name']) == name for c in categories):
+            # Stable virtual categories support existing households without a write-on-read migration.
+            categories.append(dict(id=str(uuid.uuid5(uuid.NAMESPACE_URL, 'ourledger:' + state['id'] + ':' + key)),
+                                   name=name, keywords=[]))
     return [{**c, 'keywords': list(dict.fromkeys(k for k in (*c['keywords'], *additional.get(normal(c['name']), ()))
                                               if normal(k)))} for c in categories]
 
@@ -241,9 +243,10 @@ def add_entry(state, actor, payload):
             raise LedgerError('이미 제외하거나 병합한 알림이에요.')
     scope = payload.get('scope')
     kind = payload.get('kind', 'expense')
-    funding = payload.get('funding', 'personal')
+    original_refund = next((e for e in state['entries'] if e['id'] == payload.get('refundOf') and visible(e, actor)), None)
+    funding = payload.get('funding', original_refund['funding'] if original_refund else 'personal')
     payer = payload.get('payer', actor)
-    if scope not in ('shared', 'personal') or kind not in ('expense', 'refund', 'deposit', 'income') or funding not in ('personal', 'fund'):
+    if scope not in ('shared', 'personal') or kind not in ('expense', 'refund', 'deposit', 'income') or funding not in ('personal', 'fund', 'debt'):
         raise LedgerError('거래 종류와 사용 범위를 확인해 주세요.')
     if payer not in [m['id'] for m in state['members']] or (scope == 'personal' and payer != actor):
         raise LedgerError('결제자를 확인해 주세요.')
@@ -251,6 +254,15 @@ def add_entry(state, actor, payload):
         raise LedgerError('공동자금 방식의 공용 내역에만 사용할 수 있어요.')
     if kind == 'deposit':
         funding = 'fund'
+    loan_id = payload.get('loanID') if funding == 'debt' else None
+    if original_refund and original_refund.get('debtEventID'):
+        raise LedgerError('대출에 연결된 이자는 대출 기록에서 취소해 주세요.')
+    if original_refund and funding == 'debt':
+        loan_id = loan_id or original_refund.get('loanID')
+    if funding == 'debt':
+        loan = D.get_debt(state, actor, loan_id)
+        if kind not in ('expense', 'refund') or (scope == 'shared' and loan['scope'] != 'shared'):
+            raise LedgerError('대출 돈은 같은 공개 범위의 지출에 연결해 주세요.')
     note = text(payload.get('note'), '사용 내역')
     categories = effective_categories(state)
     category = payload.get('category') or category_for(state, actor, note)
@@ -259,7 +271,7 @@ def add_entry(state, actor, payload):
     item = dict(id=payload.get('id') or uid(), owner=actor, payer=payer, scope=scope, kind=kind,
                 funding=funding, amount=money(payload.get('amount')), note=note, category=category,
                 day=valid_day(payload.get('day')), settlement=None, createdAt=now(), voided=False,
-                importID=imported['id'] if imported else None)
+                importID=imported['id'] if imported else None, loanID=loan_id)
     if not isinstance(item['id'], str) or len(item['id']) > 80:
         raise LedgerError('거래 식별자를 확인해 주세요.')
     if scheduled:
@@ -290,6 +302,8 @@ def add_entry(state, actor, payload):
         refunded = sum(e['amount'] for e in state['entries'] if e.get('refundOf') == original['id'] and not e.get('voided'))
         if refunded + item['amount'] > original['amount']:
             raise LedgerError('원래 지출보다 많이 환불할 수 없어요.')
+        if loan_id != original.get('loanID'):
+            raise LedgerError('환불은 원래 지출과 같은 대출에 연결해 주세요.')
         for field in ('payer', 'scope', 'funding', 'category'):
             item[field] = original[field]
         item['refundOf'] = original['id']
@@ -305,6 +319,8 @@ def update_entry(state, actor, entry_id, payload):
     entry = next((e for e in state['entries'] if e['id'] == entry_id and visible(e, actor)), None)
     if not entry or entry['owner'] != actor:
         raise LedgerError('작성한 사람만 수정할 수 있어요.')
+    if entry.get('debtEventID'):
+        raise LedgerError('대출에 연결된 이자는 대출 기록에서 취소해 주세요.')
     if entry.get('settlement'):
         raise LedgerError('정산한 내역은 바꿀 수 없어요. 환불은 새 조정 내역으로 기록해 주세요.')
     if any(e.get('refundOf') == entry_id and not e.get('voided') for e in state['entries']):
@@ -312,7 +328,7 @@ def update_entry(state, actor, entry_id, payload):
     if payload.get('voided'):
         entry['voided'] = True
         return entry
-    merged = {**entry, **{k: v for k, v in payload.items() if k in ('amount', 'note', 'day', 'scope', 'kind', 'funding', 'payer', 'category')}}
+    merged = {**entry, **{k: v for k, v in payload.items() if k in ('amount', 'note', 'day', 'scope', 'kind', 'funding', 'payer', 'category', 'loanID')}}
     if 'note' in payload and not payload.get('category') and not entry.get('refundOf'):
         merged.pop('category', None)
     trial = copy.deepcopy(state)
@@ -345,6 +361,7 @@ def contribution(entry):
 
 def pending(state, month):
     return [e for e in state['entries'] if not e.get('voided') and e['scope'] == 'shared'
+            and e['funding'] != 'debt'
             and (e['kind'] in ('expense', 'refund') or (e['kind'] == 'income' and e['funding'] == 'personal'))
             and e['day'].startswith(month) and not e.get('settlement')]
 
@@ -353,6 +370,7 @@ def settlement_for(state, month):
     rows = pending(state, month)
     members = state['members']
     monthly_rows = [e for e in state['entries'] if not e.get('voided') and e['scope'] == 'shared'
+                    and e['funding'] != 'debt'
                     and (e['kind'] in ('expense', 'refund') or (e['kind'] == 'income' and e['funding'] == 'personal'))
                     and e['day'].startswith(month)]
     basis = monthly_rows if state['mode'] == 'separate' else rows
@@ -510,6 +528,11 @@ def snapshot(state, actor, month):
     categories = effective_categories(state)
     prev = (date(year, mo, 1) - timedelta(days=1)).strftime('%Y-%m')
     all_rows = [e for e in state['entries'] if visible(e, actor)]
+    interest_category = next(c['id'] for c in categories if normal(c['name']) == '이자')
+    unclassified = {c['id'] for c in categories if normal(c['name']) == '미분류'}
+    # Older generated interest gets the same label in records and stats, without rewriting stored entries.
+    all_rows = [{**e, 'category': interest_category} if e.get('debtEventID') and e['category'] in unclassified else e
+                for e in all_rows]
     shared = [e for e in all_rows if e['scope'] == 'shared' and e['kind'] in ('expense', 'refund')]
     rows = [e for e in all_rows if e['day'].startswith(month)]
     current = [e for e in shared if e['day'].startswith(month)]
@@ -591,7 +614,9 @@ def snapshot(state, actor, month):
                for d in range(1, calendar.monthrange(year, mo)[1]+1)],
         trend=[dict(month=t['month'], amount=sum(signed(e) for e in personal_spending if e['day'].startswith(t['month']))) for t in trend])
     dues = pending_settlements(state)
-    return dict(pendingSettlements=dues, settlementCandidates=settlement_candidates(state, actor, dues),
+    return dict(debts=[D.debt_view(d) for d in state.get('debts', [])
+                       if not d.get('deleted') and (d['scope'] == 'shared' or d['owner'] == actor)],
+                pendingSettlements=dues, settlementCandidates=settlement_candidates(state, actor, dues),
                 monthNavigation=navigation, recurringPayments=recurring_payments, household={k: state[k] for k in ('id', 'name', 'mode', 'budget')}, me=actor, members=state['members'], categories=categories,
                 personalStats=personal_stats,
                 entries=sorted(rows, key=lambda e: (e['day'], e['createdAt']), reverse=True),
@@ -707,6 +732,11 @@ def same_reference(a, b):
                 and all(a.get(k) == b.get(k) for k in ('reference', 'card', 'amount', 'kind', 'time')))
 
 
+def payment_merchant(name):
+    # Only strip a separate delivery label, never a branch name or a store number.
+    return normal(re.sub(r'\s+(?:카드|문자|앱)\s*알림$', '', name.strip()))
+
+
 def same_notification(parsed, item, raw, source, received_at):
     if source == 'paste' or 'paste' in item['sources']:
         return False
@@ -716,6 +746,9 @@ def same_notification(parsed, item, raw, source, received_at):
         return False
     if any(parsed.get(k) and item.get(k) and parsed[k] != item[k] for k in ('card', 'reference')):
         return False
+    if parsed['kind'] in ('expense', 'refund') and parsed.get('merchant') and item.get('merchant'):
+        if payment_merchant(parsed['merchant']) != payment_merchant(item['merchant']):
+            return False
     if parsed['kind'] in ('transfer', 'income'):
         # Equal bank transfers may be separate payments to different people.
         if normal(parsed.get('merchant', '')) != normal(item.get('merchant', '')):
@@ -729,7 +762,6 @@ def same_notification(parsed, item, raw, source, received_at):
     a, b = parsed.get('time'), item.get('time')
     try:
         if a and b and 'T' in a and 'T' in b:
-            # shortcut: Without approval IDs, real equal payments in one minute can merge; require issuer IDs to separate them reliably.
             return datetime.fromisoformat(a).astimezone(KST).replace(second=0, microsecond=0) == datetime.fromisoformat(b).astimezone(KST).replace(second=0, microsecond=0)
         # A calendar date or manually pasted text is not evidence of simultaneous delivery.
         if (a and 'T' not in a) or (b and 'T' not in b):
@@ -772,10 +804,18 @@ def import_message(state, actor, payload):
             for item in state['imports']:
                 if item['owner'] != actor or item['status'] in ('ignored', 'duplicate'):
                     continue
-                if parsed['amount'] == item['amount'] and parsed['kind'] == item['kind'] and normal(parsed['merchant']) == normal(item['merchant']):
-                    if (parsed['time'] and item['time'] and 'T' in parsed['time'] and 'T' in item['time']
-                            and abs((datetime.fromisoformat(parsed['time']) - datetime.fromisoformat(item['time'])).total_seconds()) <= 600):
-                        candidates.append(item['id'])
+                if parsed['amount'] != item['amount'] or parsed['kind'] != item['kind']:
+                    continue
+                if not all(t and 'T' in t for t in (parsed['time'], item['time'])):
+                    continue
+                seconds = abs((datetime.fromisoformat(parsed['time']) - datetime.fromisoformat(item['time'])).total_seconds())
+                same_store = normal(parsed['merchant']) == normal(item['merchant'])
+                # Different store names can be compared, but only the owner can merge them.
+                same_card_time = (parsed['kind'] in ('expense', 'refund') and seconds == 0
+                                  and parsed['card'] and parsed['card'] == item.get('card')
+                                  and not (parsed['reference'] and item.get('reference')))
+                if (same_store and seconds <= 600) or same_card_time:
+                    candidates.append(item['id'])
         status = 'ignored' if not review_only and notification_notice_reason(payload['text']) else 'pending'
         item = dict(id=uid(), owner=actor, raw=payload['text'], sources=[source], events=[event_key], status=status,
                     candidates=candidates, receivedAt=received_at, entryID=None, **parsed)
