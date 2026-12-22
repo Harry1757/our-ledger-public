@@ -34,6 +34,8 @@ import {
 } from "lucide-react";
 import {
   demoSnapshot,
+  saveDemoEntry,
+  removeDemoEntry,
   recommended,
   scopeEntries,
   shiftMonth,
@@ -403,9 +405,6 @@ function App() {
     const generation = authGeneration.current;
     try {
       if (demo) {
-        const current = demos.current.get(month);
-        let entries = current.entries;
-        if (editing) entries = entries.filter((r) => r.id !== editing.id);
         const saved = {
           ...editing,
           ...entry,
@@ -414,20 +413,7 @@ function App() {
           category:
             entry.category || automatic || snapshot.categories.at(-1).id,
         };
-        const targetMonth = entry.day.slice(0, 7);
-        if (!demos.current.has(targetMonth))
-          demos.current.set(targetMonth, demoSnapshot(targetMonth));
-        demos.current.set(month, {
-          ...current,
-          settlement:null,
-          entries: entries.filter((r) => r.id !== saved.id),
-        });
-        const target = demos.current.get(targetMonth);
-        demos.current.set(targetMonth, {
-          ...target,
-          settlement:null,
-          entries: [saved, ...target.entries.filter((r) => r.id !== saved.id)],
-        });
+        saveDemoEntry(demos.current, month, saved);
       } else {
         const saved = await api("ledger", {
           method: "POST",
@@ -472,12 +458,7 @@ function App() {
     const generation = authGeneration.current;
     try {
       if (demo) {
-        const current = demos.current.get(month);
-        demos.current.set(month, {
-          ...current,
-          settlement:null,
-          entries: current.entries.filter((e) => e.id !== editing.id),
-        });
+        removeDemoEntry(demos.current, month, editing.id);
       } else
         await api("ledger", {
           method: "POST",

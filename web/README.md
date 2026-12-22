@@ -9,13 +9,17 @@ React·Vite와 Vercel Node Functions로 만든 PC 가계부입니다. 별도 데
 - JavaScript에 인증 토큰을 노출하지 않는 HttpOnly 쿠키
 - 실제 계정 없이 사용하는 메모리 기반 체험 모드
 
+체험 가계부에서 공용 거래를 바꾸면 해당 월의 정산액을 브라우저에서 다시 계산합니다. 개인 거래는 정산에 포함하지 않습니다. 새로고침하면 처음 예시로 돌아갑니다. 정산 완료는 실제 가계부를 연결한 뒤에만 기록할 수 있습니다.
+
 ## 실행
 
 ```sh
 npm ci
-LEDGER_API_URL=http://127.0.0.1:8817 npm run dev
+npm audit
+npm audit --omit=dev
 npm test
 npm run build
+LEDGER_API_URL=http://127.0.0.1:8817 npm run dev
 ```
 
 전체 환경과 iOS 연결 방법: [로컬 개발](../docs/LOCAL_DEVELOPMENT.md).

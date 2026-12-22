@@ -1,3 +1,4 @@
+import { isSettlementEntry } from './settlementPreview.js';
 import { today, won } from './data.js';
 
 const money = n => Number.isSafeInteger(n) && n >= 0;
@@ -7,8 +8,7 @@ export function settlementInfo(snapshot, month, currentMonth=today().slice(0,7))
   const mode=snapshot.household.mode, preview=snapshot.settlement;
   const history=(snapshot.history||[]).filter(r=>r.month===month);
   const overdue=(snapshot.pendingSettlements||[]).filter(r=>monthPattern.test(r.month)&&r.month<currentMonth&&money(r.amount)&&money(r.count));
-  const pending=snapshot.entries.filter(e=>e.scope==='shared'&&e.day.startsWith(month)&&!e.settlement&&
-    (['expense','refund'].includes(e.kind)||(e.kind==='income'&&e.funding==='personal'))&&
+  const pending=snapshot.entries.filter(e=>isSettlementEntry(e,month)&&!e.settlement&&
     (mode==='separate'||e.funding==='personal'));
   const base={mode,history,overdue,pending,transfers:[],memberAmounts:preview?.memberAmounts||[],fundBalance:snapshot.stats?.fundBalance};
   if(snapshot.members.length<2)return {...base,status:'solo'};

@@ -1,3 +1,5 @@
+import { demoSettlement } from "./settlementPreview.js";
+
 export const won = (value) => new Intl.NumberFormat("ko-KR").format(value || 0);
 export function today() {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(
@@ -93,7 +95,7 @@ export function demoSnapshot(month) {
     ["버스 교통비", 3000, "travel", "personal", me, "expense", 1],
     ["동네 카페", 9600, "cafe", "shared", me, "expense", 1],
   ];
-  return {
+  const snapshot = {
     me,
     household: {
       id: "demo",
@@ -109,7 +111,7 @@ export function demoSnapshot(month) {
     classificationRules: {},
     entries: fixture.map(
       ([note, amount, category, scope, payer, kind, d], i) => ({
-        id: "demo-" + i,
+        id: `demo-${month}-${i}`,
         note,
         amount,
         category,
@@ -121,10 +123,29 @@ export function demoSnapshot(month) {
         funding: "personal",
       }),
     ),
-    settlement: { kind:'separate',fromID:me,toID:other,amount:147700,count:6,memberAmounts:[{id:me,amount:-234800},{id:other,amount:60600}],revision:'d'.repeat(64) },
     history: [],
     pendingSettlements: [],
     stats: {},
     personalStats: {},
   };
+  return { ...snapshot, settlement: demoSettlement(snapshot, month) };
+}
+
+function withDemoEntries(snapshot, month, entries) {
+  const next = { ...snapshot, entries };
+  return { ...next, settlement: demoSettlement(next, month) };
+}
+
+export function saveDemoEntry(months, month, entry) {
+  const targetMonth = entry.day.slice(0, 7);
+  const target = months.get(targetMonth) ?? demoSnapshot(targetMonth);
+  if (targetMonth !== month) removeDemoEntry(months, month, entry.id);
+  const entries = [entry, ...target.entries.filter(e => e.id !== entry.id)];
+  months.set(targetMonth, withDemoEntries(target, targetMonth, entries));
+}
+
+export function removeDemoEntry(months, month, id) {
+  const source = months.get(month);
+  const entries = source.entries.filter(e => e.id !== id);
+  months.set(month, withDemoEntries(source, month, entries));
 }
