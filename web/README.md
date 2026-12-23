@@ -11,6 +11,14 @@ React·Vite와 Vercel Node Functions로 만든 PC 가계부입니다. 별도 데
 
 체험 가계부에서 공용 거래를 바꾸면 해당 월의 정산액을 브라우저에서 다시 계산합니다. 개인 거래는 정산에 포함하지 않습니다. 새로고침하면 처음 예시로 돌아갑니다. 정산 완료는 실제 가계부를 연결한 뒤에만 기록할 수 있습니다.
 
+## 웹 코드 둘러보기
+
+[App.jsx](src/App.jsx)에서 월별 가계부와 달력, 통계, 설정 화면을 연결합니다.
+
+- [계정 연결과 월별 조회](src/session/useLedgerSession.js)에서 계정이 바뀌면 이전 계정의 요청과 입력 내용을 정리합니다.
+- [기록 편집](src/entries/useEntryEditor.js)에서 입력을 받아 [금액과 메모를 확인](src/entries/entry.js)한 뒤 [저장](src/entries/persistence.js)합니다. 체험 기록은 브라우저 메모리에만 남습니다.
+- [생활비 정산](src/SettlementDialog.jsx)에서 정산 완료를 요청하고 [서버 응답](src/settlement.js)을 확인합니다. 실패한 요청을 다시 보낼 때는 같은 요청 번호를 씁니다.
+
 ## 실행
 
 ```sh
